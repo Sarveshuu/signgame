@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Orange Catcher</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@700&display=swap" rel="stylesheet">
+    <style>
+        /* Basic styles for the page and background */
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden; /* Prevent scrollbars */
+            font-family: 'Inter', sans-serif;
+            color: white;
+            /* Simple and clean orange gradient pattern */
+            background-color: #f97316;
+            background-image: linear-gradient(135deg, #fb923c 25%, transparent 25%),
+                              linear-gradient(225deg, #fb923c 25%, transparent 25%),
+                              linear-gradient(45deg, #fb923c 25%, transparent 25%),
+                              linear-gradient(315deg, #fb923c 25%, #f97316 25%);
+            background-position: 10px 0, 10px 0, 0 0, 0 0;
+            background-size: 20px 20px;
+            background-repeat: repeat;
+        }
+
+        /* Canvas styling to fill the screen */
+        #gameCanvas {
+            display: block;
+            position: absolute;
+            top: 0;
+            left: 0;
+        }
+        
+        /* UI container for score and lives */
+        #ui-container {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            right: 20px;
+            display: flex;
+            justify-content: space-between;
+            font-size: 24px;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+            pointer-events: none; /* Make UI non-interactive */
+        }
+
+        /* Game Over screen styling */
+        #gameOverScreen {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background-color: rgba(0, 0, 0, 0.7);
+            padding: 40px;
+            border-radius: 20px;
+            text-align: center;
+            border: 2px solid white;
+            display: none; /* Initially hidden */
+        }
+        
+        #gameOverScreen h1 {
+            margin: 0 0 10px 0;
+            font-size: 48px;
+        }
+
+        #gameOverScreen p {
+            margin: 0 0 20px 0;
+            font-size: 24px;
+        }
+        
+        /* Restart button styling */
+        #restartButton {
+            padding: 12px 24px;
+            font-size: 18px;
+            font-weight: bold;
+            color: #f97316;
+            background-color: white;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            transition: transform 0.2s, background-color 0.2s;
+        }
+
+        #restartButton:hover {
+            background-color: #fde68a;
+            transform: scale(1.05);
+        }
+    </style>
+</head>
+<body>
+    
+    <!-- UI Elements -->
+    <div id="ui-container">
+        <div id="score">Score: 0</div>
+        <div id="lives">Lives: 5</div>
+    </div>
+    
+    <!-- Game Canvas -->
+    <canvas id="gameCanvas"></canvas>
+    
+    <!-- Game Over Screen -->
+    <div id="gameOverScreen">
+        <h1>Game Over</h1>
+        <p id="finalScore">Final Score: 0</p>
+        <button id="restartButton">Restart Game</button>
+    </div>
+
+    <script>
+        // --- DOM ELEMENTS ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const livesEl = document.getElementById('lives');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const finalScoreEl = document.getElementById('finalScore');
+        const restartButton = document.getElementById('restartButton');
+        
+        // --- GAME STATE & CONFIG ---
+        let score, lives, oranges, gameLoopId;
+        let isGameOver = false;
+
+        const basket = {
+            width: 120,
+            height: 20,
+            x: 0,
+            y: 0,
+            speed: 20,
+            color: '#FFFFFF'
+        };
+
+        const orangeConfig = {
+            radius: 15,
+            speed: 4,
+            spawnRate: 60 // Lower is faster (roughly 1 per second at 60fps)
+        };
+        let spawnCounter = 0;
+
+        // --- INPUT HANDLING ---
+        let rightPressed = false;
+        let leftPressed = false;
+        
+        // Keyboard event listeners
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Right' || e.key === 'ArrowRight') rightPressed = true;
+            if (e.key === 'Left' || e.key === 'ArrowLeft') leftPressed = true;
+        });
+
+        document.addEventListener('keyup', (e) => {
+            if (e.key === 'Right' || e.key === 'ArrowRight') rightPressed = false;
+            if (e.key === 'Left' || e.key === 'ArrowLeft') leftPressed = false;
+        });
+        
+        // Touch event listeners
+        document.addEventListener('touchmove', (e) => {
+            if (isGameOver) return;
+            // Get the touch position relative to the canvas
+            const touchX = e.touches[0].clientX;
+            // Center the basket on the touch position, constrained by canvas bounds
+            basket.x = Math.max(0, Math.min(canvas.width - basket.width, touchX - basket.width / 2));
+        }, { passive: false }); // passive: false to allow preventDefault if needed, though not used here
+
+        // --- GAME FUNCTIONS ---
+        
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            // Recalculate basket position on resize
+            basket.y = canvas.height - basket.height - 20;
+            basket.x = (canvas.width - basket.width) / 2;
+        }
+
+        function initGame() {
+            isGameOver = false;
+            score = 0;
+            lives = 5;
+            oranges = [];
+            spawnCounter = 0;
+            
+            // Set initial basket position
+            basket.x = (canvas.width - basket.width) / 2;
+
+            // Hide game over screen and update UI
+            gameOverScreen.style.display = 'none';
+            updateUI();
+            
+            // Start the game loop
+            if (gameLoopId) cancelAnimationFrame(gameLoopId); // Stop any previous loop
+            gameLoop();
+        }
+
+        function spawnOrange() {
+            const x = Math.random() * (canvas.width - orangeConfig.radius * 2) + orangeConfig.radius;
+            oranges.push({
+                x: x,
+                y: -orangeConfig.radius, // Start just above the screen
+                radius: orangeConfig.radius,
+                speed: orangeConfig.speed + Math.random() * 2 // Add slight speed variation
+            });
+        }
+        
+        function updateUI() {
+            scoreEl.textContent = `Score: ${score}`;
+            livesEl.textContent = `Lives: ${lives}`;
+        }
+        
+        function endGame() {
+            isGameOver = true;
+            cancelAnimationFrame(gameLoopId);
+            finalScoreEl.textContent = `Final Score: ${score}`;
+            gameOverScreen.style.display = 'block';
+        }
+
+        function drawBasket() {
+            ctx.fillStyle = basket.color;
+            ctx.beginPath();
+            ctx.roundRect(basket.x, basket.y, basket.width, basket.height, [10]); // Rounded corners
+            ctx.fill();
+        }
+
+        function drawOranges() {
+            ctx.fillStyle = '#FFA500';
+            ctx.strokeStyle = '#E69500'; // Darker outline
+            ctx.lineWidth = 2;
+            oranges.forEach(orange => {
+                ctx.beginPath();
+                ctx.arc(orange.x, orange.y, orange.radius, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.stroke();
+            });
+        }
+        
+        function updateGame() {
+            if (isGameOver) return;
+
+            // Move basket based on keyboard input
+            if (rightPressed && basket.x < canvas.width - basket.width) {
+                basket.x += basket.speed;
+            }
+            if (leftPressed && basket.x > 0) {
+                basket.x -= basket.speed;
+            }
+
+            // Spawn new oranges periodically
+            spawnCounter++;
+            if (spawnCounter > orangeConfig.spawnRate) {
+                spawnOrange();
+                spawnCounter = 0;
+            }
+            
+            // Update orange positions and check for collisions
+            for (let i = oranges.length - 1; i >= 0; i--) {
+                const orange = oranges[i];
+                orange.y += orange.speed;
+
+                // Check for catch
+                if (
+                    orange.y + orange.radius > basket.y &&
+                    orange.y - orange.radius < basket.y + basket.height &&
+                    orange.x > basket.x &&
+                    orange.x < basket.x + basket.width
+                ) {
+                    score++;
+                    oranges.splice(i, 1); // Remove caught orange
+                    updateUI();
+                } 
+                // Check for miss
+                else if (orange.y - orange.radius > canvas.height) {
+                    lives--;
+                    oranges.splice(i, 1); // Remove missed orange
+                    updateUI();
+                    if (lives <= 0) {
+                        endGame();
+                    }
+                }
+            }
+        }
+
+        function draw() {
+            // Clear the canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            // Draw game elements
+            drawBasket();
+            drawOranges();
+        }
+
+        function gameLoop() {
+            updateGame();
+            draw();
+            if (!isGameOver) {
+                gameLoopId = requestAnimationFrame(gameLoop);
+            }
+        }
+        
+        // --- INITIALIZATION ---
+        window.addEventListener('resize', resizeCanvas);
+        restartButton.addEventListener('click', initGame);
+        
+        // Initial setup
+        resizeCanvas();
+        initGame();
+
+    </script>
+</body>
+</html>
+
+
